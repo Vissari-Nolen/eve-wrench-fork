@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use eve_wrench_core::autosync::{self, ClientProbe as _, SystemProbe, startup};
 use eve_wrench_core::copy::COPY_GROUPS;
 use eve_wrench_core::{
     BackupEntry, Locations, ProfileData, SettingsEntry, SettingsKind, archive, backups, copy, scan,
@@ -510,6 +511,128 @@ impl MainView {
             .ok();
     }
 
+    pub(super) fn toggle_auto_sync(&mut self, cx: &mut Context<Self>) {
+        self.store
+            .update(cx, |store, cx| {
+                store.update_config(cx, |config| {
+                    config.auto_sync.enabled = !config.auto_sync.enabled
+                })
+            })
+            .ok();
+    }
+
+    pub(super) fn set_auto_sync_group(
+        &mut self,
+        kind: SettingsKind,
+        id: &'static str,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.store
+            .update(cx, |store, cx| {
+                store.update_config(cx, |config| {
+                    let sync = &mut config.auto_sync;
+                    let mut groups: Vec<String> = sync
+                        .included_groups(kind)
+                        .into_iter()
+                        .filter(|g| *g != id)
+                        .map(String::from)
+                        .collect();
+                    if checked {
+                        groups.push(id.to_string());
+                    }
+                    match kind {
+                        SettingsKind::User => sync.account_groups = Some(groups),
+                        SettingsKind::Char => sync.character_groups = Some(groups),
+                    }
+                })
+            })
+            .ok();
+    }
+
+    pub(super) fn sync_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let config = self.store.read(cx).config().auto_sync.clone();
+        self.run_job(
+            window,
+            cx,
+            move |locations| {
+                let mut probe = SystemProbe::new(&config.client_processes);
+                if probe.running_clients() > 0 {
+                    return Err(t!("autoSyncPanel.clientRunning").to_string());
+                }
+                autosync::sync_now(&locations, &config, &mut probe)
+            },
+            |_, result, window, cx| match result {
+                Ok((_, report)) => ui::notify_success(
+                    t!("autoSyncPanel.synced"),
+                    autosync::describe(&report),
+                    window,
+                    cx,
+                ),
+                Err(e) => ui::notify_error(t!("autoSyncPanel.syncFailed"), e, window, cx),
+            },
+        );
+    }
+
+    pub(super) fn undo_last_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let processes = self
+            .store
+            .read(cx)
+            .config()
+            .auto_sync
+            .client_processes
+            .clone();
+        self.run_job(
+            window,
+            cx,
+            move |locations| {
+                if SystemProbe::new(&processes).running_clients() > 0 {
+                    return Err(t!("autoSyncPanel.clientRunning").to_string());
+                }
+                let report = autosync::load_last_run(&locations)
+                    .ok_or_else(|| t!("autoSyncPanel.nothingToUndo").to_string())?;
+                let restored = autosync::undo(&report)?;
+                let _ = std::fs::remove_file(autosync::last_run_file(&locations));
+                Ok(restored)
+            },
+            |_, result, window, cx| match result {
+                Ok(count) => ui::notify_success(
+                    t!("autoSyncPanel.undone"),
+                    t!("autoSyncPanel.undoneDesc", count = count),
+                    window,
+                    cx,
+                ),
+                Err(e) => ui::notify_error(t!("autoSyncPanel.undoFailed"), e, window, cx),
+            },
+        );
+    }
+
+    // Registers the background watcher to start at Windows sign-in, and
+    // starts it now so syncing begins without signing out. Returns whether
+    // the watcher is set to start at sign-in afterwards.
+    pub(super) fn set_run_at_sign_in(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let result = if enabled {
+            match sync_exe() {
+                Some(exe) => {
+                    let command = format!("\"{}\" watch --hidden", exe.display());
+                    startup::set(true, &command).and_then(|()| start_watcher(&exe))
+                }
+                None => Err(t!("autoSyncPanel.syncExeMissing").to_string()),
+            }
+        } else {
+            startup::set(false, "")
+        };
+        if let Err(e) = result {
+            ui::notify_error(t!("autoSyncPanel.signInFailed"), e, window, cx);
+        }
+        startup::is_set()
+    }
+
     pub(super) fn set_locale(&mut self, locale: &str, cx: &mut Context<Self>) {
         rust_i18n::set_locale(locale);
         let locale = locale.to_string();
@@ -661,4 +784,31 @@ impl MainView {
             },
         );
     }
+}
+
+// The watcher is shipped next to the app.
+fn sync_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join("eve-wrench-sync.exe");
+    exe.is_file().then_some(exe)
+}
+
+fn start_watcher(exe: &Path) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(exe);
+    command
+        .args(["watch", "--hidden"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
