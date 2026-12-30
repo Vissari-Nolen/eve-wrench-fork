@@ -19,6 +19,8 @@ pub struct Config {
     // None means the built-in default pattern
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drone_group_pattern: Option<String>,
+    #[serde(default)]
+    pub auto_sync: crate::autosync::AutoSyncConfig,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
 }
@@ -42,6 +44,7 @@ impl Default for Config {
             theme: None,
             locale: None,
             drone_group_pattern: None,
+            auto_sync: Default::default(),
             other: serde_json::Map::new(),
         }
     }

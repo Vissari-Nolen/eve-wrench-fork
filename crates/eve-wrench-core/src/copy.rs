@@ -189,7 +189,7 @@ pub(crate) fn find_section_key(root: &Map<String, Value>, section: &str) -> Stri
 // The copy starts as a full clone of the source; excluded groups are then
 // restored to exactly what the target had, so everything not explicitly
 // opted out (including keys no group covers) behaves like a normal copy.
-fn preserve_excluded_groups(
+pub(crate) fn preserve_excluded_groups(
     result: &mut Value,
     target: &Value,
     excluded_groups: &[&str],

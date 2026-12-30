@@ -4,6 +4,7 @@
 //! function is blocking; callers run them off the UI thread.
 
 pub mod archive;
+pub mod autosync;
 pub mod backups;
 mod catalog;
 pub mod config;
