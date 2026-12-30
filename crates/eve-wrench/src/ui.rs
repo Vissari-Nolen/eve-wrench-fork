@@ -154,7 +154,11 @@ pub fn entry_avatar(
 }
 
 pub fn server_badge(server: Server) -> impl IntoElement + use<> {
-    let color = server_color(server);
+    tag(server.short_name(), server_color(server))
+}
+
+// Small outlined label next to a name.
+pub fn tag(text: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .flex_none()
         .px_1()
@@ -163,7 +167,7 @@ pub fn server_badge(server: Server) -> impl IntoElement + use<> {
         .border_color(color)
         .text_color(color)
         .text_size(px(10.))
-        .child(server.short_name())
+        .child(text.into())
 }
 
 // Space the title bar keeps clear at its leading edge: the traffic lights on
