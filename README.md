@@ -25,6 +25,8 @@ something. EVE Wrench turns that into a safe, visual workflow.
 
 - **🔄 Sync** settings from one account or character to many, and choose exactly
   which parts to copy
+- **🔁 Auto sync** your main account and main character to every other account
+  and character, automatically, whenever all EVE clients are closed
 - **💾 Back up & restore** any account or character, with automatic backups
   before every change
 - **🛰️ Edit probe formations** in a dedicated 3D editor, with presets, no client
@@ -92,6 +94,88 @@ migrate, and every target is backed up first.
 | Info panels                  | In-flight, hangar, and structure info panel modes              |
 | Docked panels                | Docked map and skill planner panel state                       |
 | Search history & suggestions | Typed search history and autocomplete (off by default)         |
+
+### 🔁 Automatic sync
+
+Pick a **main account** and a **main character** once. From then on, whenever
+every EVE client is closed, their chosen setting groups are copied to every
+other account and character, with no clicks. You can limit the sync to some
+profiles or to some targets, and exclude any account or character.
+
+**Why the account side matters.** Overview profiles live in the account file
+(`core_user_*.dat`); window positions, sizes and lock state live in the
+character file (`core_char_*.dat`). Copying characters alone never moves the
+overview. Auto sync copies both, each from its own main, using the same setting
+groups as a manual copy (the default groups unless you pick others).
+
+**Why only when clients are closed.** A running client keeps its settings in
+memory and writes them back when it closes, overwriting anything copied
+underneath it. So auto sync waits until the last client has been closed for a
+settle time (15 seconds by default), syncs once at start-up as well, and stops
+mid-run if a client starts; whatever it hadn't reached yet is synced after that
+client closes.
+
+**Safety**
+
+- Every file is backed up before it's overwritten. These backups are named
+  `autosync` and show up in the Backups tab like any other
+- Files that already match the main are skipped, so nothing is rewritten for
+  no reason
+- The newest 10 automatic backups of each file are kept (configurable); older
+  ones are deleted
+- **Undo** puts back every file the last sync changed; `restore <id>` puts back
+  the newest automatic backup of one account or character
+
+**In the app**
+
+- In the ⋯ menu on any row: **Use as auto-sync main** (account or character) and
+  **Exclude from auto sync**
+- The **Auto sync** section of the settings menu: the on/off switch, which
+  setting groups to sync, **Sync now**, **Undo last sync**, and, on Windows,
+  **Run in the background at sign-in**
+
+The background watcher is the `eve-wrench-sync` program shipped next to the
+app. It shares the app's settings and re-reads them every few seconds, so
+changes made in the app apply without restarting it. Only one watcher runs at a
+time, and it logs to `autosync.log` in the data folder.
+
+**Command line**
+
+```bash
+eve-wrench-sync list                  # find your main's ids
+eve-wrench-sync main-account <id>
+eve-wrench-sync main-character <id>
+eve-wrench-sync enable
+eve-wrench-sync startup on            # run in the background at sign-in (Windows)
+```
+
+| Command                                | What it does                                                          |
+| -------------------------------------- | --------------------------------------------------------------------- |
+| `watch [--hidden]`                     | Watch for clients closing and sync (the default)                      |
+| `now`                                  | Sync once right now (every client must be closed)                     |
+| `status`                               | Show settings, what a sync would write, and the last run              |
+| `list`                                 | List accounts and characters with their ids                           |
+| `undo`                                 | Put back every file the last sync changed                             |
+| `restore <id>`                         | Put back the newest automatic backup of an account or character       |
+| `enable` / `disable`                   | Turn auto sync on or off                                              |
+| `main-account <id>`                    | Account whose overview, audio, camera, dialogs... are copied          |
+| `main-character <id>`                  | Character whose windows, Neocom, chat, info panels are copied         |
+| `source-profile <name\|any>`           | Settings profile the main is read from (default: the newest copy)     |
+| `profiles <name>...` / `profiles all`  | Profiles that receive the sync                                        |
+| `exclude <id>...` / `include <id>...`  | Never sync to these accounts or characters / undo that                |
+| `only <id>...` / `only all`            | Sync only to these ids                                                |
+| `groups`                               | List setting groups and which are on                                  |
+| `groups account\|character <group>...` | Choose the account or character groups to sync; `default` resets them |
+| `client-prefs on\|off`                 | Also copy `prefs.ini` between profiles                                |
+| `settle <seconds>`                     | Wait after the last client closes (default 15)                        |
+| `keep-backups <n>`                     | Automatic backups kept per file (default 10)                          |
+| `startup on\|off`                      | Start the watcher at Windows sign-in                                  |
+
+**prefs.ini between profiles (optional).** `prefs.ini` holds client
+preferences such as graphics and window mode, one per settings profile.
+Auto sync can copy the main's `prefs.ini` to your other profiles too. It's off
+by default, because separate profiles are often kept precisely for different
+graphics.
 
 ### 💾 Backups
 
@@ -305,12 +389,13 @@ cd eve-wrench-app
 cargo run -p eve-wrench
 ```
 
-The workspace has two crates:
+The workspace has three crates:
 
 | Crate                     | Contents                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------- |
 | `crates/eve-wrench-core`  | Settings discovery, backups, selective copy, formations, drone groups, confirmations, window layouts, archives, ESI, updates |
 | `crates/eve-wrench`       | The desktop app, built with [GPUI](https://www.gpui.rs/) and [GPUI Kit](https://gpui-kit.com) |
+| `crates/eve-wrench-sync`  | `eve-wrench-sync`, the headless auto sync watcher and command line |
 
 **Commands**
 
