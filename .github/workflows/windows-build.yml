@@ -1,0 +1,35 @@
+name: "Windows build"
+
+# Unsigned Windows executables for testing a branch before it is released.
+# Download them from the run's "eve-wrench-windows" artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/auto-sync
+      - main
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release -p eve-wrench -p eve-wrench-sync
+
+      # Both executables go in one folder, where the app looks for the watcher
+      - name: Upload executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: eve-wrench-windows
+          path: |
+            target/release/eve-wrench.exe
+            target/release/eve-wrench-sync.exe
+          if-no-files-found: error

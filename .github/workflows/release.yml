@@ -194,6 +194,7 @@ jobs:
           name="eve-wrench_${{ steps.version.outputs.version }}_x86_64-linux"
           mkdir -p "$name/icons"
           cp "target/${{ matrix.target }}/release/eve-wrench" "$name/"
+          cp "target/${{ matrix.target }}/release/eve-wrench-sync" "$name/"
           cp packaging/linux/eve-wrench.desktop "$name/"
           cp LICENSE "$name/"
           cp assets/icons/32x32.png assets/icons/128x128.png "$name/icons/"
