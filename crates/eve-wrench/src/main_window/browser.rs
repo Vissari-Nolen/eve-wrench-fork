@@ -536,6 +536,7 @@ impl MainView {
                 .gap_2()
                 .min_w_0()
                 .child(div().truncate().child(character.name.clone()))
+                .children(self.auto_sync_tags(entry, cx))
                 .children(character.corporation.clone().map(|corp| {
                     div()
                         .truncate()
@@ -599,6 +600,7 @@ impl MainView {
                         .child(entry.id.clone()),
                 )
             })
+            .children(self.auto_sync_tags(entry, cx))
             .child(
                 div()
                     .opacity(0.)
@@ -625,6 +627,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
+        let (is_main, is_excluded) = self.auto_sync_state(entry, cx);
         let entry = entry.clone();
         let data = data.clone();
 
@@ -710,50 +713,114 @@ impl MainView {
                     );
 
                 let backups: Vec<BackupEntry> = data.backups_for(&entry).cloned().collect();
-                if backups.is_empty() {
-                    return menu.item(
+                let menu = if backups.is_empty() {
+                    menu.item(
                         PopupMenuItem::new(t!("actions.noBackupsAvailable").to_string())
                             .icon(IconName::RotateCcw)
                             .disabled(true),
-                    );
-                }
+                    )
+                } else {
+                    let view = view.clone();
+                    let entry = entry.clone();
+                    menu.submenu_with_icon(
+                        Some(Icon::new(IconName::RotateCcw)),
+                        t!("actions.restoreFromBackup").to_string(),
+                        window,
+                        cx,
+                        move |menu, _, _| {
+                            backups.iter().fold(
+                                menu.max_h(px(320.)).scrollable(true),
+                                |menu, backup| {
+                                    let entry = entry.clone();
+                                    let backup = backup.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(format!(
+                                            "{}  ·  {}",
+                                            backup.name,
+                                            ui::relative_time(backup.timestamp)
+                                        ))
+                                        .on_click(
+                                            view_action(&view, move |this, window, cx| {
+                                                this.restore_backup(
+                                                    entry.clone(),
+                                                    backup.clone(),
+                                                    window,
+                                                    cx,
+                                                )
+                                            }),
+                                        ),
+                                    )
+                                },
+                            )
+                        },
+                    )
+                };
 
-                let view = view.clone();
-                let entry = entry.clone();
-                menu.submenu_with_icon(
-                    Some(Icon::new(IconName::RotateCcw)),
-                    t!("actions.restoreFromBackup").to_string(),
-                    window,
-                    cx,
-                    move |menu, _, _| {
-                        backups.iter().fold(
-                            menu.max_h(px(320.)).scrollable(true),
-                            |menu, backup| {
+                if is_main {
+                    return menu;
+                }
+                let exclude_label = if is_excluded {
+                    t!("autoSyncMenu.include")
+                } else {
+                    t!("autoSyncMenu.exclude")
+                };
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new(t!("autoSyncMenu.useAsMain").to_string())
+                            .icon(IconName::RefreshCw)
+                            .on_click(view_action(&view, {
                                 let entry = entry.clone();
-                                let backup = backup.clone();
-                                menu.item(
-                                    PopupMenuItem::new(format!(
-                                        "{}  ·  {}",
-                                        backup.name,
-                                        ui::relative_time(backup.timestamp)
-                                    ))
-                                    .on_click(view_action(
-                                        &view,
-                                        move |this, window, cx| {
-                                            this.restore_backup(
-                                                entry.clone(),
-                                                backup.clone(),
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    )),
-                                )
-                            },
-                        )
-                    },
-                )
+                                move |this, window, cx| {
+                                    this.set_auto_sync_main(entry.clone(), window, cx)
+                                }
+                            })),
+                    )
+                    .item(
+                        PopupMenuItem::new(exclude_label.to_string())
+                            .icon(if is_excluded {
+                                IconName::Eye
+                            } else {
+                                IconName::EyeOff
+                            })
+                            .on_click(view_action(&view, {
+                                let entry = entry.clone();
+                                move |this, window, cx| {
+                                    this.set_auto_sync_excluded(
+                                        entry.clone(),
+                                        !is_excluded,
+                                        window,
+                                        cx,
+                                    )
+                                }
+                            })),
+                    )
             })
+    }
+
+    // Whether the entry is the configured auto-sync main for its kind, and
+    // whether its id is excluded from auto sync.
+    fn auto_sync_state(&self, entry: &SettingsEntry, cx: &App) -> (bool, bool) {
+        let auto_sync = &self.store.read(cx).config().auto_sync;
+        let is_main = auto_sync.server == entry.server
+            && auto_sync.source_id(entry.kind) == Some(entry.id.as_str());
+        (is_main, auto_sync.is_excluded(&entry.id))
+    }
+
+    fn auto_sync_tags(&self, entry: &SettingsEntry, cx: &App) -> Option<AnyElement> {
+        match self.auto_sync_state(entry, cx) {
+            (true, _) => Some(
+                ui::tag(t!("autoSyncMenu.mainTag").to_string(), ui::source_color())
+                    .into_any_element(),
+            ),
+            (false, true) => Some(
+                ui::tag(
+                    t!("autoSyncMenu.excludedTag").to_string(),
+                    cx.theme().muted_foreground,
+                )
+                .into_any_element(),
+            ),
+            (false, false) => None,
+        }
     }
 
     fn sorted_backups(&self, data: &AppData) -> Vec<BackupEntry> {

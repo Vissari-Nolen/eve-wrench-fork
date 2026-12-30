@@ -503,6 +503,60 @@ impl MainView {
         );
     }
 
+    pub(super) fn set_auto_sync_main(
+        &mut self,
+        entry: SettingsEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.store.update(cx, |store, cx| {
+            store.update_config(cx, |config| {
+                config.auto_sync.server = entry.server;
+                config
+                    .auto_sync
+                    .set_source(entry.kind, &entry.id, Some(&entry.profile));
+            })
+        });
+        match result {
+            Ok(()) => ui::notify_success(
+                t!("autoSyncMenu.mainSet"),
+                t!("autoSyncMenu.mainSetDesc", name = entry.display_name),
+                window,
+                cx,
+            ),
+            Err(e) => ui::notify_error(t!("toast.updateSettingFailed"), e, window, cx),
+        }
+    }
+
+    pub(super) fn set_auto_sync_excluded(
+        &mut self,
+        entry: SettingsEntry,
+        excluded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.store.update(cx, |store, cx| {
+            store.update_config(cx, |config| {
+                config.auto_sync.set_excluded(&entry.id, excluded)
+            })
+        });
+        match result {
+            Ok(()) if excluded => ui::notify_success(
+                t!("autoSyncMenu.excluded"),
+                t!("autoSyncMenu.excludedDesc", name = entry.display_name),
+                window,
+                cx,
+            ),
+            Ok(()) => ui::notify_success(
+                t!("autoSyncMenu.included"),
+                t!("autoSyncMenu.includedDesc", name = entry.display_name),
+                window,
+                cx,
+            ),
+            Err(e) => ui::notify_error(t!("toast.updateSettingFailed"), e, window, cx),
+        }
+    }
+
     pub(super) fn toggle_auto_backup(&mut self, cx: &mut Context<Self>) {
         self.store
             .update(cx, |store, cx| {
