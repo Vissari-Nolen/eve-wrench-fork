@@ -365,7 +365,7 @@ troubleshooting.
 
 ```
 settings_Default/
-├── core_user_12345678.dat      # Account settings (window layout, overview, audio)
+├── core_user_12345678.dat      # Account settings (overview, tab groups, audio)
 ├── core_char_90000001.dat      # Character settings (chat, info panels, dscan)
 ├── prefs.ini                   # Client preferences (some not exposed in-game)
 └── backups/                    # EVE Wrench backups

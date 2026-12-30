@@ -573,6 +573,15 @@ impl MainView {
                 })
             })
             .ok();
+        // Turning sync on should take effect now, not only after the next
+        // sign-in; a watcher that is already running makes this a no-op
+        if cfg!(target_os = "windows")
+            && self.store.read(cx).config().auto_sync.enabled
+            && let Some(exe) = sync_exe()
+            && let Err(error) = start_watcher(&exe)
+        {
+            log::error!("Failed to start the auto sync watcher: {error}");
+        }
     }
 
     pub(super) fn set_auto_sync_group(
