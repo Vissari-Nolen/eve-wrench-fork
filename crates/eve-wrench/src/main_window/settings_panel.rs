@@ -1,6 +1,10 @@
+use eve_wrench_core::autosync::startup;
+use eve_wrench_core::copy::COPY_GROUPS;
 use eve_wrench_core::updates::{APP_VERSION, is_preview_version};
+use eve_wrench_core::{AppData, SettingsKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,6 +20,8 @@ use crate::ui::{self, StyleExt as _};
 pub struct SettingsPanel {
     store: Entity<Store>,
     main: WeakEntity<MainView>,
+    // Read once and after each change: on Windows it asks the registry
+    run_at_sign_in: bool,
     _subscription: Subscription,
 }
 
@@ -26,6 +32,7 @@ impl SettingsPanel {
         Self {
             store,
             main,
+            run_at_sign_in: cfg!(target_os = "windows") && startup::is_set(),
             _subscription: subscription,
         }
     }
@@ -51,6 +58,182 @@ impl SettingsPanel {
             .gap_3()
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.6))
+    }
+
+    // Name of the main account or character as scanned, or its id when it
+    // has no settings file here.
+    fn main_name(data: Option<&AppData>, kind: SettingsKind, id: Option<&str>) -> Option<String> {
+        let id = id?;
+        let name = data
+            .into_iter()
+            .flat_map(|data| data.entries())
+            .find(|e| e.kind == kind && e.id == id)
+            .map(|e| e.display_name.clone());
+        Some(name.unwrap_or_else(|| id.to_string()))
+    }
+
+    fn render_auto_sync(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let store = self.store.read(cx);
+        let sync = store.config().auto_sync.clone();
+        let data = store.data();
+        let muted = cx.theme().muted_foreground;
+        let hover = cx.theme().muted.opacity(0.6);
+
+        let account = Self::main_name(
+            data.as_deref(),
+            SettingsKind::User,
+            sync.source_account.as_deref(),
+        );
+        let character = Self::main_name(
+            data.as_deref(),
+            SettingsKind::Char,
+            sync.source_character.as_deref(),
+        );
+        let mains = if account.is_none() && character.is_none() {
+            div()
+                .text_color(muted)
+                .child(t!("autoSyncPanel.mainNotSet").to_string())
+        } else {
+            let line = |label: String, name: Option<String>| {
+                h_flex()
+                    .gap_1()
+                    .min_w_0()
+                    .child(div().flex_none().child(format!("{label}:")))
+                    .child(match name {
+                        Some(name) => div().truncate().child(name),
+                        None => div()
+                            .truncate()
+                            .text_color(muted)
+                            .child(t!("autoSyncPanel.notSet").to_string()),
+                    })
+            };
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(line(t!("autoSyncPanel.mainAccount").to_string(), account))
+                .child(line(
+                    t!("autoSyncPanel.mainCharacter").to_string(),
+                    character,
+                ))
+        };
+
+        let mut groups = v_flex()
+            .id("auto-sync-groups")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border.opacity(0.6));
+        for (kind, title) in [
+            (SettingsKind::User, t!("autoSyncPanel.accountGroups")),
+            (SettingsKind::Char, t!("autoSyncPanel.characterGroups")),
+        ] {
+            let included = sync.included_groups(kind);
+            groups = groups.child(
+                div()
+                    .px_4()
+                    .pt_1p5()
+                    .pb_0p5()
+                    .text_xs()
+                    .font_medium()
+                    .text_color(muted)
+                    .child(title.to_string()),
+            );
+            for group in COPY_GROUPS.iter().filter(|g| g.applies_to(kind)) {
+                let id = group.id;
+                let main = self.main.clone();
+                groups = groups.child(
+                    h_flex()
+                        .id(SharedString::from(format!("auto-sync-row-{kind:?}-{id}")))
+                        .px_4()
+                        .py_1()
+                        .hover(move |s| s.bg(hover))
+                        .child(
+                            Checkbox::new(SharedString::from(format!("auto-sync-{kind:?}-{id}")))
+                                .small()
+                                .label(t!(format!("copyGroups.{}", id)).to_string())
+                                .checked(included.contains(&id))
+                                .on_change(move |checked: &bool, _, cx| {
+                                    let checked = *checked;
+                                    main.update(cx, |this, cx| {
+                                        this.set_auto_sync_group(kind, id, checked, cx)
+                                    })
+                                    .ok();
+                                }),
+                        ),
+                );
+            }
+        }
+
+        let main = self.main.clone();
+        v_flex()
+            .child(Self::section(t!("autoSyncPanel.title").to_string(), cx))
+            .child(
+                Self::row(cx)
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(t!("autoSyncPanel.syncAutomatically").to_string()),
+                    )
+                    .child(
+                        Switch::new("auto-sync")
+                            .small()
+                            .checked(sync.enabled)
+                            .on_change(move |_, _, cx| {
+                                main.update(cx, |this, cx| this.toggle_auto_sync(cx)).ok();
+                            }),
+                    ),
+            )
+            .child(Self::row(cx).text_xs().child(mains))
+            .child(groups)
+            .child(
+                Self::row(cx)
+                    .child(
+                        Button::new("auto-sync-now")
+                            .outline()
+                            .small()
+                            .flex_1()
+                            .icon(IconName::RefreshCw)
+                            .label(t!("autoSyncPanel.syncNow").to_string())
+                            .on_click(self.on_main(|this, window, cx| this.sync_now(window, cx))),
+                    )
+                    .child(
+                        Button::new("auto-sync-undo")
+                            .outline()
+                            .small()
+                            .flex_1()
+                            .icon(IconName::RotateCcw)
+                            .label(t!("autoSyncPanel.undoLastSync").to_string())
+                            .on_click(
+                                self.on_main(|this, window, cx| this.undo_last_sync(window, cx)),
+                            ),
+                    ),
+            )
+            .when(cfg!(target_os = "windows"), |this| {
+                let main = self.main.clone();
+                this.child(
+                    Self::row(cx)
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(t!("autoSyncPanel.runAtSignIn").to_string()),
+                        )
+                        .child(
+                            Switch::new("auto-sync-sign-in")
+                                .small()
+                                .checked(self.run_at_sign_in)
+                                .on_change(cx.listener(move |this, checked: &bool, window, cx| {
+                                    let checked = *checked;
+                                    if let Ok(set) = main.update(cx, |main, cx| {
+                                        main.set_run_at_sign_in(checked, window, cx)
+                                    }) {
+                                        this.run_at_sign_in = set;
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+            })
     }
 }
 
@@ -123,6 +306,7 @@ impl Render for SettingsPanel {
                             }),
                     ),
             )
+            .child(self.render_auto_sync(cx))
             .child(Self::section(t!("settings.language").to_string(), cx))
             .child(Self::row(cx).child(ui::segmented(
                 "language",
